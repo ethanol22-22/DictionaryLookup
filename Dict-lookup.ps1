@@ -79,15 +79,6 @@ function Get-DefinitionData {
     }
 }
 
-if ($Word) {
-    $res = Get-DefinitionData -Query $Word
-    if ($res) {
-        Write-Host "$Green Found '$($res[0].word)' with $($res[0].meanings.Count) part(s) of speech.$Reset"
-    } else {
-        Write-Host "$Yellow No entry found for '$Word'.$Reset"
-    }
-}
-
 function Wrap-Text {
     param ([string]$Text, [int]$Width)
     if ([string]::IsNullOrWhiteSpace($Text)) { return @() }
@@ -106,9 +97,15 @@ function Wrap-Text {
     return $lines
 }
 
+#Main Part
 function Render-TtyCard {
     param ($Entries)
-    $entry = $Entries[0]
+    $entry = @($Entries) | Select-Object -First 1
+    if (-not $entry -or [string]::IsNullOrWhiteSpace($entry.word)) {
+        Write-Host "$Yellow No valid entry to display.$Reset"
+        return
+    }
+    
     $leftWidth = 28
     $rightWidth = 54
 
@@ -120,6 +117,17 @@ function Render-TtyCard {
         ($entry.phonetics | Where-Object { $_.text } | Select-Object -First 1).text
     }
     if ($phonetic) { $leftLines.Add("IPA : $phonetic") }
+    $leftLines.Add("-" * ($leftWidth - 2))
+
+    $posValues = @(
+        foreach ($m in @($entry.meanings)) {
+            if (-not [string]::IsNullOrWhiteSpace($m.partOfSpeech)) {
+                $m.partOfSpeech.Trim()
+            }
+        }
+    ) | Select-Object -Unique
+
+    $posList = if ($posValues.Count -gt 0) { $posValues -join ", " } else { "unknown" }
     $leftLines.Add("POS : $posList")
 
     $rightLines = [System.Collections.Generic.List[string]]::new()
@@ -155,11 +163,122 @@ function Render-TtyCard {
 
 }
 
-if ($Word) {
-    $data = Get-DefinitionData -Query $Word
-    if ($data) {
-        Render-TtyCard -Entries $data
+#Fun Part
+$CuratedWords = @(
+    "lexicon", "ephemeral", "ubiquitous", "cacophony", "ameliorate",
+    "loquacious", "perspicacious", "sanguine", "fastidious", "obfuscate",
+    "serendipity", "quintessential", "laconic", "surreptitious", "ebullient"
+)
+
+#Random Word
+function Resolve-RandomWord {
+    $idx = Get-Random -Minimum 0 -Maximum $CuratedWords.Count
+    return $CuratedWords[$idx]
+}
+
+#WOTD
+function Resolve-WordOfTheDay {
+    $today = Get-Date
+    $seed = ($today.Year * 1000) + $today.DayOfYear
+    $idx = $seed % $CuratedWords.Count
+    return $CuratedWords[$idx]
+}
+
+#Synonyms
+function Get-DatamuseSynonyms {
+    param ([string]$Query)
+    if ([string]::IsNullOrWhiteSpace($Query)) { return @() }
+    $cleanQuery = $Query.Trim().ToLower()
+    $encoded = [Uri]::EscapeDataString($cleanQuery)
+    $uri = "https://api.datamuse.com/words?rel_syn=$encoded&max=12"
+    try {
+        $items = @(Invoke-RestMethod -Uri $uri -Method Get -ErrorAction Stop)
+        $seen = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+        $words = [System.Collections.Generic.List[string]]::new()
+        foreach ($item in $items) {
+            if ($null -eq $item) { continue }
+            foreach ($wRaw in @($item.word)) {
+                $w = $wRaw.Trim()
+                if (-not [string]::IsNullOrWhiteSpace($w) -and $seen.Add($w)) {
+                    $words.Add($w)
+                }
+            }
+        }
+        return ,$words.ToArray()
+    } catch {
+        Write-host "$Dim API error: $($_.Exception.Message)$Reset"
+        return @()
+    }
+}
+
+function Render-SynonymsCard {
+    param ([string]$TargetWord, [string[]]$Synonyms)
+    $width = 64
+    $maxInner = $width - 2
+    $border = "+" + ("-" * $width) + "+"
+    $lines = [System.Collections.Generic.List[string]]::new()
+    $lines.Add("SYNONYMS FOR: $($TargetWord.ToUpper())")
+    $lines.Add("-" * $maxInner)
+    if ($Synonyms.Count -eq 0) {
+        $lines.Add("No synonyms found.")
     } else {
-        Write-Host "$Yellow No entry found for '$Word'.$Reset"
+        foreach ($s in $Synonyms) {
+            $lines.Add(" * $s") 
+        }
+    }
+    
+    Write-Host "$Cyan$border$Reset"
+    for ($i = 0; $i -lt $lines.Count; $i++) {
+        $raw = $lines[$i]
+        if ($raw.Length -gt $maxInner) {
+            $raw = $raw.Substring(0, [Math]::Max(0, $maxInner - 3)) + "..."
+        }
+        $pad = $raw.PadRight($width - 2)
+        if ($i -eq 0) { $pad = "$Bold$Yellow$pad$Reset" }
+        Write-Host "$Cyan|$Reset $pad $Cyan|$Reset"
+    }
+    Write-Host "$Cyan$border$Reset"
+}
+
+$target = $null
+if ($Random) {
+    $target = Resolve-RandomWord
+} elseif ($WordOfTheDay) {
+    $target = Resolve-WordOfTheDay
+} elseif ($Word) {
+    $target = $Word
+}
+
+if ($target) {
+    if ($SynonymsOnly) {
+        $syns = Get-DatamuseSynonyms -Query $target
+        Render-SynonymsCard -TargetWord $target -Synonyms $syns
+    } else {
+        $data = Get-DefinitionData -Query $target
+        if ($data) {
+            Render-TtyCard -Entries $data
+        } else {
+            Write-Host "$Yellow No entry found for '$target'.$Reset"
+        }
+    }
+}
+
+if (-not $target) {
+    while ($true) {
+        $inputWord = Read-Host "Enter a word (or 'q' to quit)"
+        if ([string]::IsNullOrWhiteSpace($inputWord)) { continue }
+        if ($inputWord.Trim().ToLower() -in @("q", "quit", "exit")) { break }
+
+        if ($SynonymsOnly) {
+            $syns = Get-DatamuseSynonyms -Query $inputWord
+            Render-SynonymsCard -TargetWord $inputWord -Synonyms $syns
+        } else {
+            $data = Get-DefinitionData -Query $inputWord
+            if ($data) {
+                Render-TtyCard -Entries $data
+            } else {
+                Write-Host "$Yellow No entry found for '$inputWord'.$Reset"
+            }
+        }
     }
 }
