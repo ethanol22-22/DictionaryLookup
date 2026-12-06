@@ -1,6 +1,6 @@
 # Dictionary-Lookup (PowerShell)
 
-This is a terminal based dictionary where it uses a dictionary to search up a word!
+This is a terminal based dictionary lookup tool written in PowerShell that searches the dictionary displays the parts of speech, definitions, synonyms and the word in ASCII panels.
 
 ## Features
 
