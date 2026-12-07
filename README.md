@@ -5,7 +5,7 @@ This is a terminal based dictionary lookup tool written in PowerShell that searc
 ## Features
 
 - **Direct mode:** Look up a single word from the command line.
-- **Interactive mode:** Loops the command which allows for muipile searches.
+- **Interactive mode:** Loops the command which allows for muitiple searches.
 - **Random word:** Grabs a random word from the dictionary.
 - **Word of the day:** Grabs the word of the day from the current time.
 - **Synonyms Only:** Provides only the synonyms of the word searched.
